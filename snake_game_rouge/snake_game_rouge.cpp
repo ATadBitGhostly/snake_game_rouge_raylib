@@ -4,6 +4,7 @@
 #define GRID_CELL_SIZE			24
 #define MAX_GRID_CELLS_X		20
 #define MAX_GRID_CELLS_Y		25
+#define MAX_APPLES				8   // hard cap for now
 
 
 // Types and Structures Definition
@@ -15,7 +16,7 @@ typedef struct {
 
 typedef struct {
 	int score;
-	int multiplier;
+	float multiplier;
 } Score;
 
 // Struct for the game screen enum and countdown enum.
@@ -30,7 +31,8 @@ typedef enum RoundState {
 	WAIT,
 	COUNTDOWN,
 	RUNNING,
-	PAUSE
+	PAUSE,
+	BUFF_SELECT
 } RoundState;
 
 // Player State struct
@@ -40,12 +42,57 @@ typedef struct {
 	Color color;
 } PlayerState;
 
+// Food struct
 typedef struct {
 	Point cell;
 	Color color;
 	Score value;
 } Food;
 
+// Buff enum states
+typedef enum BuffType {
+	BUFF_SPAWN,
+	BUFF_GROW,
+	BUFF_MULT,
+	BUFF_SPEED,
+	BUFF_SCORE,
+	BUFF_GOLD,
+	BUFF_COUNT
+} BuffType;
+
+// Buff struct
+typedef struct {
+	BuffType buff;
+	const char* name;
+	const char* description;
+} Buff;
+
+
+// Initalizing buff library and its functions described
+
+// Buff library, keeps enum state, name and description. Based on Buff struct.
+const Buff buffLibrary[BUFF_COUNT] = {
+	{ BUFF_SPAWN, "MORE FOOOOD!", "Spawns more\nfood" },
+	{ BUFF_GROW, "GROW LONGER!", "Increases tail\ngrowth" },
+	{ BUFF_MULT, "MORE TIMES!", "Increases point\nscore multipler" },
+	{ BUFF_SPEED, "GOTTAGOFAST!", "Increases movement\nspeed" },
+	{ BUFF_SCORE, "MORE POINTS!", "Increases point\nscore" },
+	{ BUFF_GOLD, "MIDAS TOUCH!", "Chance of gold food\nto spawn" },
+};
+
+// Buff rolling, aka randomly pick a buff from available ones
+void RollBuffs(int offered[3]) {
+	for (int i = 0; i < 3; i++) {
+		bool duplicate;
+		do {
+			offered[i] = GetRandomValue(0, BUFF_COUNT - 1);
+			duplicate = false;
+			for (int j = 0; j < i; j++) {
+				if (offered[j] == offered[i]) duplicate = true;
+			}
+		} while (duplicate);
+	}
+}
 
 // Extra functions (May need to make a seperate file to move them)
 
@@ -68,6 +115,57 @@ bool isCellFree(Point a, Point head, const Point* tail, int nTail) {
 	return true;
 }
 
+// Checks if an apple is being spawned on top of another apple, returns true if occupied, else false.
+bool isOccupiedByApple(Point a, const Food* apples, int appleCount, int skipIndex) {
+	
+	// Creates a loop to go through each apple
+	for (int i = 0; i < appleCount; i++) {
+		if (i == skipIndex) continue; // Skips the apple that is being spawned, so it doesn't check itself.
+		if (SameCell(a, apples[i].cell)) return true; // If the cell is occupied by another apple, return true.
+	}
+	return false;
+}
+
+// A function that spawns apples
+void SpawnApple(Food* apples, int index, int appleCount, Point head, const Point* tail, int nTail) {
+	// Checks if there are enough cells to spawn an apple.
+	int freeCells = MAX_GRID_CELLS_X * MAX_GRID_CELLS_Y - 1 - nTail - (appleCount - 1); 
+	if (freeCells <= 0) return; // if all cells are occupied skips this do condition for do while.
+	do {
+		apples[index].cell = RandomCell();
+		// will keep spawning apples if cells are free and not occupied
+	} while (!isCellFree(apples[index].cell, head, tail, nTail) || isOccupiedByApple(apples[index].cell, apples, appleCount, index));
+}
+
+
+// A function that applies buffs depending on the chosen buff
+void ApplyBuff(BuffType type, float& moveInterval, Score& appleValue, float& totalScore, Food* apples, int& appleCount, Point head, const Point* tail, int& nTail, int& buffTail) {
+	// Using switch case, because using enum typedef
+	switch (type) {
+		case BUFF_SPAWN:
+			if (appleCount < MAX_APPLES) {
+				appleCount++;
+				SpawnApple(apples, appleCount + 1, appleCount, head, tail, nTail);
+			}
+			break;
+		case BUFF_GROW:
+			buffTail++;
+			break;
+		case BUFF_MULT:
+			appleValue.multiplier += 0.5;
+			break;
+		case BUFF_SPEED:
+			if (moveInterval > 0.05f) moveInterval -= 0.02f;
+			break;
+		case BUFF_SCORE:
+			appleValue.score += 10;
+			break;
+		case BUFF_GOLD:
+			for (int a = 0; a < MAX_APPLES; a++) apples[a].color = GOLD;
+			break;
+		}
+}
+
 int main() {
 	// Initialization
 
@@ -78,14 +176,12 @@ int main() {
 	// Check for food collision with snake check
 	bool foodCol = false;
 
-	float moveTimer = 0.0f;
-	const float moveInterval = 0.12f;
-
 	// -- Screen height and Width definition
 	const int gridWidth = MAX_GRID_CELLS_X * GRID_CELL_SIZE;
 	const int gridHeight = MAX_GRID_CELLS_Y * GRID_CELL_SIZE;
-	const int margin = 80;
+	const int margin = 80; // margin for grid, so that there is free space for controls or score
 
+	// Defines window screen size
 	const int screenWidth = gridWidth + margin * 2;
 	const int screenHeight = gridHeight + margin * 2;
 
@@ -120,20 +216,42 @@ int main() {
 	player.cell = Point{ MAX_GRID_CELLS_X / 2, MAX_GRID_CELLS_Y / 2 };
 	player.color = RED;
 
+	// Player movement
+	float moveTimer = 0.0f;
+	const float baseMoveInterval = 0.12f;
+	float moveInterval = baseMoveInterval;
+
 	// Tail setup
 	Point dir = { 1, 0 };
 	Point tail[MAX_GRID_CELLS_X * MAX_GRID_CELLS_Y];
 	int nTail = 0;
+	int buffTail = 1;
 	
 	// Score setup
-	int totalScore = 0;
+	float totalScore = 0.0f;
 
 	// Food setup
-	Food apple = { 0 };
-	apple.cell = Point{ GetRandomValue(0, MAX_GRID_CELLS_X), GetRandomValue(0, MAX_GRID_CELLS_Y) };
-	//apple.cell = Point{ -1, MAX_GRID_CELLS_Y / 2 }; // USED FOR DEBUGGING
-	apple.color = GREEN;
-	apple.value = Score{ 10, 1 };
+	Food apples[MAX_APPLES] = { 0 };
+	int appleCount = 1;
+
+	Score appleValue = { 10, 1.0f };
+
+	for (int i = 0; i < MAX_APPLES; i++) apples[i].color = GREEN;
+	SpawnApple(apples, 0, appleCount, player.cell, tail, nTail);
+
+	// buff array for selection
+	int offered[3];
+	Rectangle cards[3];
+	
+	// Keeping these for debug;
+	//cards[0] = { gridX / 2 - 30 , 150, 230, 100 };
+	//cards[1] = { gridX / 2 - 30 , 300, 230, 100 };
+	//cards[2] = { gridX / 2 - 30 , 450, 230, 100 };
+	
+	// For loop to generate buff cards
+	for (int i = 1; i < 4; i++) {
+		cards[i - 1] = { gridX / 2 - 30 , (float)i * 150, 230, 100 };
+	}
 
 	// exit check
 	bool exit = false;
@@ -144,6 +262,7 @@ int main() {
 	// frame counter for the main screen
 	int framesCounter = 0;
 
+	// Setting target fps 60
 	SetTargetFPS(60);
 
 	// Main game loop
@@ -162,6 +281,7 @@ int main() {
 
 				//framesCounter++; // Counts frames
 
+				// Checks collision of mouse and if it is clicked while in the specified area, the screen will change or game exit.
 				if (CheckCollisionPointRec(mousePosition, startButton) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
 					currentScreen = GAME;
 				}
@@ -174,13 +294,11 @@ int main() {
 					exit = true;
 				}
 
-				//if (framesCounter > 120) {
-				//	currentScreen = GAME;
-				//}
 			} break;
 
 			// Game screen with the logic for the player, tail and food. Later some rougelike elements
 			case GAME: {
+
 				// Player movement Logic
 				if (IsKeyPressed(KEY_RIGHT) && dir.x != -1) dir = Point{ 1, 0 };
 				else if (IsKeyPressed(KEY_LEFT) && dir.x != 1) dir = Point{ -1, 0 };
@@ -192,29 +310,38 @@ int main() {
 					// player reset
 					player.cell = Point{ MAX_GRID_CELLS_X / 2, MAX_GRID_CELLS_Y / 2 };
 					nTail = 0;
+					buffTail = 1;
 					dir = Point{ 1, 0 };
 
+					// player movement reset
+					moveInterval = baseMoveInterval;
+
 					// food reset
-					apple.cell = RandomCell();
+					appleCount = 1;
+					appleValue = { 10, 1.0f };
+					SpawnApple(apples, 0, appleCount, player.cell, tail, nTail);
 
 					// timer reset and gameOver status reset
 					moveTimer = 0;
 					gameOver = false;
 
 					// score reset
-					totalScore = 0;
+					totalScore = 0.0f;
 
 					// game state reset
 					roundState = WAIT;
 				}
 
 				// Game logic
+				// Waits for the user to be ready, if ready press space and game starts countdown
 				if (roundState == WAIT && IsKeyPressed(KEY_SPACE)) {
-					roundState = COUNTDOWN;
+					roundState = COUNTDOWN; // changes round state to countdown
 					countdownTimer = 3.0f;
 				}
 				else if (roundState == COUNTDOWN) {
+					// subtracts countdown timer from GetFrameTime() function
 					countdownTimer -= GetFrameTime();
+					// if the timer ends, changes round State to running and sets the moveTimer and countdownTimer to 0.0f
 					if (countdownTimer <= 0.0f) {
 						roundState = RUNNING;
 						moveTimer = 0.0f;
@@ -222,6 +349,33 @@ int main() {
 					}
 				}
 
+				// Game pause for settings screen (nothing in it currently) when pressing key P
+				if (roundState == RUNNING && IsKeyPressed(KEY_P)) {
+					roundState = PAUSE;
+				}
+				// Game unpauses if key P is pressed again
+				else if (roundState == PAUSE && IsKeyPressed(KEY_P)) {
+					roundState = RUNNING;
+				}
+
+				// Game pause for buff selection when pressing C key
+				if (roundState == RUNNING && IsKeyPressed(KEY_C)) {
+					roundState = BUFF_SELECT;
+					RollBuffs(offered);
+				}
+				// In the BUFF SELECT screen gives 3 buffs and resets the nTail array to 0
+				if (roundState == BUFF_SELECT) {
+					for (int i = 0; i < 3; i++) {
+						// Click handling
+						if (CheckCollisionPointRec(mousePosition, cards[i]) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+							ApplyBuff(buffLibrary[offered[i]].buff, moveInterval, appleValue, totalScore, apples, appleCount, player.cell, tail, nTail, buffTail);
+							nTail = 0;
+							roundState = RUNNING;
+						}
+					}
+				}
+
+				// Game Logic when game Running
 				if (!gameOver && roundState == RUNNING) {
 					
 					// move timer for the snake per second
@@ -256,15 +410,19 @@ int main() {
 						}
 
 						// Collision
-						if (!gameOver && SameCell(player.cell, apple.cell)) {
-							tail[nTail] = next;
-							nTail++;
+						for (int a = 0; a < appleCount; a++) {
+							if (!gameOver && SameCell(player.cell, apples[a].cell)) {
+								for (int i = 0; i < buffTail; i++) {
+									tail[nTail] = next;
+									nTail++;
+								}
 
-							totalScore += apple.value.score * apple.value.multiplier;
+								totalScore += appleValue.score * appleValue.multiplier;
 
-							do {
-								apple.cell = RandomCell();
-							} while (!isCellFree(apple.cell, player.cell, tail, nTail));
+								do {
+									apples[a].cell = RandomCell();
+								} while (!isCellFree(apples[a].cell, player.cell, tail, nTail));
+							}
 						}
 					}
 				}
@@ -276,15 +434,18 @@ int main() {
 				else if (player.cell.y >= MAX_GRID_CELLS_Y) player.cell.y = MAX_GRID_CELLS_Y - 1;
 
 				// Boundary checking (FRUITS)
-				if (apple.cell.x < 0) apple.cell.x = 0;
-				else if (apple.cell.x >= MAX_GRID_CELLS_X) apple.cell.x = MAX_GRID_CELLS_X - 1;
-				if (apple.cell.y < 0) apple.cell.y = 0;
-				else if (apple.cell.y >= MAX_GRID_CELLS_Y) apple.cell.y = MAX_GRID_CELLS_Y - 1;
+				for (int a = 0; a < appleCount; a++) {
+					if (apples[a].cell.x < 0) apples[a].cell.x = 0;
+					else if (apples[a].cell.x >= MAX_GRID_CELLS_X) apples[a].cell.x = MAX_GRID_CELLS_X - 1;
+					if (apples[a].cell.y < 0) apples[a].cell.y = 0;
+					else if (apples[a].cell.y >= MAX_GRID_CELLS_Y) apples[a].cell.y = MAX_GRID_CELLS_Y - 1;
+				}
 			} break;
 
 			// Settings screen with logic for changing settings and returning to main screen.
 			case SETTINGS: {
 
+				// Nothing is here so a MAIN screen button is here to go back to main screen
 				if (CheckCollisionPointRec(mousePosition, backButton) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
 					currentScreen = MAIN;
 				}
@@ -292,6 +453,7 @@ int main() {
 			}
 		}
 
+		// ------------------------------------------------------------------------------------
 		// Draw
 		// ------------------------------------------------------------------------------------
 
@@ -306,6 +468,7 @@ int main() {
 					//DrawText("LOGO SCREEN", 20, 20, 40, LIGHTGRAY);
 					//DrawText("WAIT for 2 SECONDS...", 290, 220, 20, GRAY);
 
+					// Draws the main menu buttons
 					DrawRectangleRec(startButton, GRAY);
 					DrawText("START GAME", startButton.x + 17, startButton.y + 10, 20, LIGHTGRAY);
 
@@ -320,21 +483,8 @@ int main() {
 				// Game screen drawing.
 				case GAME: {
 
-					if (roundState == WAIT) {
-
-						DrawRectangleRec(backgroundBlock, BLACK);
-						DrawText("Press SPACEBAR\nto start the game!", backgroundBlock.x + 10, backgroundBlock.y + 10, 30, RED);
-						
-					}
-					else if (roundState == COUNTDOWN) {
-					
-						DrawRectangleRec(backgroundBlock, BLACK);
-						DrawText(TextFormat("Game starts in: %.1f", countdownTimer), backgroundBlock.x + 10, backgroundBlock.y + 10, 30, RED);
-					
-					}
-
 					// Draw score info
-					DrawText(TextFormat("Score: %d", totalScore), margin, (int)gridPosition.y + MAX_GRID_CELLS_Y * GRID_CELL_SIZE + 10, 20, DARKGRAY);
+					DrawText(TextFormat("Score: %.1f", totalScore), margin, (int)gridPosition.y + MAX_GRID_CELLS_Y * GRID_CELL_SIZE + 10, 20, DARKGRAY);
 
 					// Draw controls info
 					DrawText(
@@ -387,20 +537,63 @@ int main() {
 						);
 					}
 
-					DrawRectangle(
-						(int)gridPosition.x + apple.cell.x * GRID_CELL_SIZE,
-						(int)gridPosition.y + apple.cell.y * GRID_CELL_SIZE,
-						GRID_CELL_SIZE + 1,
-						GRID_CELL_SIZE + 1,
-						apple.color
-					);
+					// Apple drawing
+					for (int a = 0; a < appleCount; a++) {
+						DrawRectangle(
+							(int)gridPosition.x + apples[a].cell.x * GRID_CELL_SIZE,
+							(int)gridPosition.y + apples[a].cell.y * GRID_CELL_SIZE,
+							GRID_CELL_SIZE + 1,
+							GRID_CELL_SIZE + 1,
+							apples[a].color
+						);
+					}
 
+					// BUFF Card drawing
+					if (roundState == BUFF_SELECT) {
+						DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, 0.7f));
+
+						// For each select buff (3 selected in total) draws corresponding cards with buff name and description 
+						for (int i = 0; i < 3; i++) {
+							const Buff& b = buffLibrary[offered[i]];
+							bool hovered = CheckCollisionPointRec(mousePosition, cards[i]);
+
+							DrawRectangleRec(cards[i], hovered ? LIGHTGRAY : GRAY);
+							DrawText(b.name, (int)cards[i].x + 10, (int)cards[i].y + 10, 20, BLACK);
+							DrawText(b.description, (int)cards[i].x + 10, (int)cards[i].y + 50, 20, DARKGRAY);
+						}
+					}
+
+					// If game over draws black square with restart prompt
 					if (gameOver) {
+						DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, 0.7f));
 
 						DrawRectangleRec(backgroundBlock, BLACK);
 						DrawText("GAME OVER\nPress R to restart", backgroundBlock.x + 10, backgroundBlock.y + 10, 28, RED);
 
 					}
+
+					// if roundState is WAIT draws black square with start prompt
+					if (roundState == WAIT) {
+						DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, 0.7f));
+
+						DrawRectangleRec(backgroundBlock, BLACK);
+						DrawText("Press SPACEBAR\nto start the game!", backgroundBlock.x + 10, backgroundBlock.y + 10, 30, RED);
+
+					}
+					// if roundState is COUNTDOWN draws black square with the countdown
+					else if (roundState == COUNTDOWN) {
+
+						DrawRectangleRec(backgroundBlock, BLACK);
+						DrawText(TextFormat("Game starts in: %.1f", countdownTimer), backgroundBlock.x + 10, backgroundBlock.y + 10, 30, RED);
+
+					}
+					else if (roundState == PAUSE) {
+						DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, 0.7f));
+
+						DrawRectangleRec(backgroundBlock, BLACK);
+						DrawText("Press P to\nto unpause!", backgroundBlock.x + 10, backgroundBlock.y + 10, 30, RED);
+					}
+
 				} break;
 			
 				// Settings screen drawing.
