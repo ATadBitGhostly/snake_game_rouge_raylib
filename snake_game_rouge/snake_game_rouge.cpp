@@ -226,7 +226,9 @@ int main() {
 	Point tail[MAX_GRID_CELLS_X * MAX_GRID_CELLS_Y];
 	int nTail = 0;
 	int buffTail = 1;
-	
+	int allowSacrifice = 1;
+	int timesSacrificed = 0;
+
 	// Score setup
 	float totalScore = 0.0f;
 
@@ -358,9 +360,15 @@ int main() {
 					roundState = RUNNING;
 				}
 
-				// Game pause for buff selection when pressing C key
-				if (roundState == RUNNING && IsKeyPressed(KEY_C)) {
+				// Game pause for buff selection when pressing C key in the running state. 
+				// Also checks if the player tail is long enough
+				if (roundState == RUNNING && IsKeyPressed(KEY_C) && nTail > allowSacrifice) {
 					roundState = BUFF_SELECT;
+					// increases tail sacrifice allowance, or required length of tail to sacrifice it.
+					allowSacrifice += 1 + (1 * timesSacrificed);
+					timesSacrificed++;
+					// 1st time 2: 2nd time 4: 3rd time 7: 4th time 11:
+					// calls fucnction RollBuffs to pick random buffs from the buff library.
 					RollBuffs(offered);
 				}
 				// In the BUFF SELECT screen gives 3 buffs and resets the nTail array to 0
