@@ -352,11 +352,11 @@ int main() {
 				}
 
 				// Game pause for settings screen (nothing in it currently) when pressing key P
-				if (roundState == RUNNING && IsKeyPressed(KEY_P)) {
+				if (roundState == RUNNING && IsKeyPressed(KEY_SPACE)) {
 					roundState = PAUSE;
 				}
 				// Game unpauses if key P is pressed again
-				else if (roundState == PAUSE && IsKeyPressed(KEY_P)) {
+				else if (roundState == PAUSE && IsKeyPressed(KEY_SPACE)) {
 					roundState = RUNNING;
 				}
 
@@ -496,7 +496,7 @@ int main() {
 
 					// Draw controls info
 					DrawText(
-						"[ARROWS] Move Player \n[SPACEBAR] Pause Game \n[C] Sacrifice Tail",
+						TextFormat("[ARROWS] Move Player \n[SPACEBAR] Pause Game \n[C] Sacrifice Tail (Needed length: %d)", allowSacrifice),
 						margin,
 						10,
 						20,
@@ -599,7 +599,7 @@ int main() {
 						DrawRectangle(0, 0, screenWidth, screenHeight, Fade(BLACK, 0.7f));
 
 						DrawRectangleRec(backgroundBlock, BLACK);
-						DrawText("Press P to\nto unpause!", backgroundBlock.x + 10, backgroundBlock.y + 10, 30, RED);
+						DrawText("Press SPACEBAR to\nto unpause!", backgroundBlock.x + 10, backgroundBlock.y + 10, 30, RED);
 					}
 
 				} break;
@@ -607,9 +607,11 @@ int main() {
 				// Settings screen drawing.
 				case SETTINGS: {
 
+					DrawText("Work In Progress...", gridX / 2 - 25, gridY / 2, 20, GRAY);
+
 					DrawRectangleRec(backButton, GRAY);
 					DrawText("<- BACK", backButton.x + 17, backButton.y + 10, 20, LIGHTGRAY);
-
+					
 				} break;
 			}
 			
